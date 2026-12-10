@@ -83,6 +83,7 @@ test('automation staging produces a separate deployable tree without local confi
   require('../scripts/stage-vercel-automation.cjs');
   const fs = require('node:fs');
   const config = JSON.parse(fs.readFileSync('.vercel-automation/vercel.json', 'utf8'));
+  assert.equal(config.framework, 'container');
   assert.equal(config.daemons.automation.instances.iad1, 1);
   assert.ok(fs.existsSync('.vercel-automation/worker/Dockerfile'));
   assert.ok(fs.existsSync('.vercel-automation/Dockerfile.vercel'));

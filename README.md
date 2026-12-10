@@ -74,10 +74,12 @@ Keep the portal project linked to the root of this repository. Set up a second V
 4. If an existing Render or local worker uses this database, drain its active runs and stop it before the cutover. From the repository root, deploy the staged automation project. Run `npm run vercel:stage-automation` again before deploying any subsequent automation changes.
 
    ```powershell
-   npx vercel@latest deploy --prod --cwd .vercel-automation
+   Push-Location .vercel-automation
+   npx vercel@latest deploy --prod --local-config vercel.json
+   Pop-Location
    ```
 
-5. Visit `https://<automation-domain>/healthz` and check that it returns `{"ok":true}`. If it returns `503`, check the automation project's runtime logs and confirm that the `automation` daemon is running and can reach Atlas. Redeploy the portal, sign in, then click **Daily Auto Hunt**. The automation domain must be reachable by the portal's users, so check its Deployment Protection settings if Vercel asks them to sign in.
+5. Visit `https://<automation-domain>/healthz` and check that it returns `{"ok":true}`. If Vercel returns `404 NOT_FOUND` and the deployment lists `src/index.js`, restage and deploy from `.vercel-automation` with the **Container** preset. In the automation project's settings, use the default **Root Directory** so the upload starts at the directory containing `Dockerfile.vercel`. If the endpoint returns `503`, check the automation project's runtime logs and confirm that the `automation` daemon is running and can reach Atlas. Redeploy the portal, sign in, then click **Daily Auto Hunt**. If Vercel asks users for an additional sign-in, check the automation project's Deployment Protection settings.
 6. Open **Accounts & import → Naukri → Sign in**, complete sign-in, and click **Check status**. Sign in again after migrating from Render or a local worker. The daemon saves cookies, local storage, and IndexedDB encrypted in Atlas. A daemon restart ends open browser tabs and automation dashboard sessions, which you can reopen from the portal.
 
 The daemon runs only in Production during the beta. Keep its configured instance count at one. At the default 2 GiB size, continuous operation exhausts the Hobby provisioned-memory quota in about nine days. The automation dashboard accepts uploads and downloads up to 4 MiB per HTTP request or response, including multipart headers. [Vercel Daemon limits](https://vercel.com/docs/daemons/limits) · [Vercel container deployments](https://vercel.com/kb/guide/docker)
