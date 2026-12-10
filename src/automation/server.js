@@ -574,7 +574,12 @@ app.post('/api/run', async (req, res, next) => {
     if (process.env.AUTOMATION_QUEUE_ENABLED === 'true') {
       await connectQueueDb();
       const queued = await enqueueBrowserAutomation(req.portalAccount.userId, { mode: req.body.mode, jobId: req.body.jobId, targetWorkerId: automationInstanceId });
-      if (!queued.accepted) return res.status(409).json({ error: queued.interactiveLeaseUntil ? 'Finish platform sign-in and check its status before starting an automation run.' : 'An automation run is already queued or running.', runId: queued.activeRun?._id || null });
+      if (!queued.accepted) {
+        if (!queued.activeRun && !queued.interactiveLeaseUntil) {
+          return res.status(503).set('Retry-After', '5').json({ error: 'The queue is settling a previous request. Retry in a few seconds.' });
+        }
+        return res.status(409).json({ error: queued.interactiveLeaseUntil ? 'Finish platform sign-in and check its status before starting an automation run.' : 'An automation run is already queued or running.', runId: queued.activeRun?._id || null });
+      }
       return res.status(202).json({ ok: true, message: 'Automation run queued.', runId: queued.run._id, status: queued.run.status });
     }
     if (isRunning()) return res.status(409).json({ error: 'A run is already active' });
@@ -711,13 +716,13 @@ app.post('/api/platforms/:name/open', async (req, res, next) => {
   const userId = req.portalAccount.userId;
   let reserved = false;
   try {
-    if (await accountBusy(userId)) return res.status(409).json({ error: 'Finish the active run or interactive browser session before opening another browser task.' });
+    if (await accountBusy(userId, { allowInteractive: true })) return res.status(409).json({ error: 'Wait for the current automation run to finish before opening platform sign-in.' });
     const platform = PLATFORMS.find(p => p.name.toLowerCase() === req.params.name.toLowerCase());
     if (!platform) return res.sendStatus(404);
     if (!platform.url) return res.status(400).json({ error: 'The exact website URL must be confirmed first' });
     const leaseKey = browserLeaseKey(req);
     const lease = await reserveInteractiveBrowser(userId, leaseKey);
-    if (!lease) return res.status(409).json({ error: 'An automation run started first. Wait for it to finish before signing in.' });
+    if (!lease) return res.status(409).json({ error: 'Another dashboard session or automation run holds the browser. Check sign-in in the original dashboard tab or retry once that session ends.' });
     reserved = true;
     await browser.open(platform.url, { interactive: true });
     res.json({ ok: true, leaseExpiresAt: lease.toISOString() });

@@ -24,7 +24,7 @@ async function connectQueueDb() {
   return dbConnectPromise;
 }
 
-async function enqueueRun(userId, type, fields = {}, ephemeralCode = null, interactiveLeaseKey = null, idempotencyKey = null) {
+async function enqueueRun(userId, type, fields = {}, ephemeralCode = null, interactiveLeaseKey = null, idempotencyKey = null, retry = true) {
   if (idempotencyKey !== null && (typeof idempotencyKey !== 'string' || !/^[a-z\d:_-]{1,120}$/i.test(idempotencyKey))) {
     throw new Error('Invalid automation run idempotency key.');
   }
@@ -50,9 +50,13 @@ async function enqueueRun(userId, type, fields = {}, ephemeralCode = null, inter
   );
   if (!owner) {
     const user = await User.findById(userId).select('automationActiveRunId automationInteractiveLeaseUntil').lean();
+    if (!user) throw Object.assign(new Error('Your portal account was not found in the automation database. Check that both projects use the same MongoDB database.'), { status: 404 });
     const activeRun = user?.automationActiveRunId
       ? await AutomationRun.findOne({ _id: user.automationActiveRunId, userId }).lean()
       : null;
+    if (retry && user.automationActiveRunId && await clearStaleRunLock(user, activeRun)) {
+      return enqueueRun(userId, type, fields, ephemeralCode, interactiveLeaseKey, idempotencyKey, false);
+    }
     return {
       accepted: false,
       activeRun,
@@ -341,6 +345,13 @@ async function recoverExpiredRuns() {
   }
 }
 
+async function clearStaleRunLock(user, run) {
+  const oldEnough = user.automationActiveRunId.getTimestamp().getTime() < Date.now() - 5 * 60_000;
+  if (run ? ['queued', 'running'].includes(run.status) : !oldEnough) return false;
+  const result = await User.updateOne({ _id: user._id, automationActiveRunId: user.automationActiveRunId }, { $set: { automationActiveRunId: null } });
+  return result.modifiedCount === 1;
+}
+
 async function recoverOrphanedRunLocks() {
   const lockedUsers = await User.find({ automationActiveRunId: { $ne: null } }).select('_id automationActiveRunId').lean();
   for (const user of lockedUsers) {
@@ -348,10 +359,7 @@ async function recoverOrphanedRunLocks() {
       _id: user.automationActiveRunId,
       userId: user._id,
     }).select('status').lean();
-    const oldEnoughToBeOrphaned = user.automationActiveRunId.getTimestamp().getTime() < Date.now() - 5 * 60_000;
-    if ((activeRun && !['queued', 'running'].includes(activeRun.status)) || (!activeRun && oldEnoughToBeOrphaned)) {
-      await User.updateOne({ _id: user._id, automationActiveRunId: user.automationActiveRunId }, { $set: { automationActiveRunId: null } });
-    }
+    await clearStaleRunLock(user, activeRun);
   }
 }
 
