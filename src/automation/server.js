@@ -225,8 +225,12 @@ app.post('/api/session/accept', async (req, res) => {
       if (!await reserveInteractiveBrowser(claims.sub, signInLeaseKey)) {
         signInLeaseKey = null;
         const owner = store.runAsUser(claims.sub, () => store.read('portal-owner', null));
-        if (String(owner?.userId || '') === claims.sub) return acceptPortalSession(res, claims, false);
-        return res.status(409).json({ error: 'Automation or another browser session is active for this account. Sign in again when it finishes.' });
+        if (owner && String(owner.userId) !== claims.sub) {
+          return res.status(403).json({ error: 'This automation data directory is linked to another portal account.' });
+        }
+        // The signed ticket identifies the portal account. A busy worker can defer
+        // profile linking without blocking access to that account's dashboard.
+        return acceptPortalSession(res, claims, false);
       }
     }
     store.prepareUserScope(claims.sub, incomingAccountEmail);
