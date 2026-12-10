@@ -1,0 +1,18 @@
+FROM mcr.microsoft.com/playwright:v1.64.0-noble
+RUN apt-get update && apt-get install -y --no-install-recommends xvfb x11-utils gosu \
+    && rm -rf /var/lib/apt/lists/*
+WORKDIR /app
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev
+COPY src ./src
+COPY public ./public
+COPY scripts ./scripts
+ENV NODE_ENV=production \
+    AUTOMATION_HOST=127.0.0.1 \
+    AUTOMATION_PORT=4129 \
+    AUTOMATION_DATA_DIR=/tmp/naukri-khojo-automation \
+    AUTOMATION_BROWSER_CHANNEL=chromium \
+    AUTOMATION_DURABLE_BROWSER_SESSIONS=true \
+    AUTOMATION_REMOTE_BROWSER=true \
+    AUTOMATION_INSTANCE_ID=automation-vercel-1
+CMD ["bash", "scripts/start-automation-hosted.sh", "node", "scripts/vercel-automation-daemon.cjs"]

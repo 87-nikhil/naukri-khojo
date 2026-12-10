@@ -48,6 +48,40 @@ The profile is stored at `.automation/profile.json`; the uploaded resume is stor
 
 For local mode, start the worker with `npm run automation`. For hosted mode, deploy the Render service described below. Sign in to the Naukri Khojo portal and open **Daily Auto Hunt** from its dashboard. The portal issues a short-lived, one-use sign-in handoff to the configured worker; opening the worker URL directly does not expose account data or controls. The account name, candidate email, skills, experience, and job-role keywords are merged into the worker profile when you open it. Hosted mode stores resumes, screenshots, and report exports in private GridFS copies and keeps browser cookies on the worker's persistent disk.
 
+### Deploy as two Vercel projects
+
+Keep the portal project linked to the root of this repository. Set up a second Vercel project named `naukri-khojo-automation` for CLI deployments. Its public HTTP container forwards dashboard requests through encrypted MongoDB records to one Playwright daemon. Both projects use separate HTTPS origins.
+
+1. From a trusted terminal with your Atlas connection configured, run `npm run automation:check-db`. If it reports missing queue indexes, follow the output and run `npm run automation:prepare-db` during a maintenance window. Use the same Atlas replica-set database on both projects.
+2. Stage and link the second project. Select the Vercel team that owns the portal when prompted. If the CLI asks you to sign in, use `npx vercel@latest login`.
+
+   ```powershell
+   npm run vercel:stage-automation
+   npx vercel@latest link --cwd .vercel-automation --project naukri-khojo-automation
+   ```
+
+3. In **Settings → Environment Variables**, set these variables for **Production**. Use the exact stable HTTPS domain from the automation project's **Domains**, with no path or query. If the project has no assigned domain yet, add one before deploying.
+
+   | Variable | Portal | Automation |
+   | --- | --- | --- |
+   | `AUTOMATION_PUBLIC_URL` | `https://<automation-domain>` | Same URL |
+   | `MONGODB_URI` | Atlas connection string | Same database |
+   | `JWT_SECRET` | Existing secret, at least 32 characters | Same value |
+   | `AUTOMATION_CREDENTIAL_KEY` | Existing encryption key, at least 32 bytes | Same value |
+   | `AUTOMATION_QUEUE_ENABLED` | `true` | `true` |
+   | `PORT` | | `8080` |
+
+4. If an existing Render or local worker uses this database, drain its active runs and stop it before the cutover. From the repository root, deploy the staged automation project. Run `npm run vercel:stage-automation` again before deploying any subsequent automation changes.
+
+   ```powershell
+   npx vercel@latest deploy --prod --cwd .vercel-automation
+   ```
+
+5. Visit `https://<automation-domain>/healthz` and check that it returns `{"ok":true}`. If it returns `503`, check the automation project's runtime logs and confirm that the `automation` daemon is running and can reach Atlas. Redeploy the portal, sign in, then click **Daily Auto Hunt**. The automation domain must be reachable by the portal's users, so check its Deployment Protection settings if Vercel asks them to sign in.
+6. Open **Accounts & import → Naukri → Sign in**, complete sign-in, and click **Check status**. Sign in again after migrating from Render or a local worker. The daemon saves cookies, local storage, and IndexedDB encrypted in Atlas. A daemon restart ends open browser tabs and automation dashboard sessions, which you can reopen from the portal.
+
+The daemon runs only in Production during the beta. Keep its configured instance count at one. At the default 2 GiB size, continuous operation exhausts the Hobby provisioned-memory quota in about nine days. The automation dashboard accepts uploads and downloads up to 4 MiB per HTTP request or response, including multipart headers. [Vercel Daemon limits](https://vercel.com/docs/daemons/limits) · [Vercel container deployments](https://vercel.com/kb/guide/docker)
+
 ### Host the browser worker on Render
 
 The portal remains on Vercel. Render runs the long-lived browser service and queue consumer on its own web-service port; do not change Vercel's `PORT` to try to start a second listener. The Render service uses a persistent disk and one instance so browser profiles and platform sessions remain on the same host. The secured **Open browser** tab refreshes the hosted browser screen every second and sends your mouse and keyboard input over the authenticated worker session.

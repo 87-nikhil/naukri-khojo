@@ -26,6 +26,7 @@ if ! xdpyinfo -display "$DISPLAY" >/dev/null 2>&1; then
   echo "Virtual browser display failed to start" >&2
   exit 1
 fi
-node scripts/automation-hosted.cjs &
+if [[ $# -eq 0 ]]; then set -- node scripts/automation-hosted.cjs; fi
+"$@" &
 app_pid=$!
 wait "$app_pid"

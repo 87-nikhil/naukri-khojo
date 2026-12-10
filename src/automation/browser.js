@@ -6,32 +6,79 @@ const { resolve, normalize } = require('./answers');
 const { detectATS, safeUrl } = require('./discovery');
 const contexts = new Map();
 const launchingContexts = new Map();
+const durableSessions = process.env.AUTOMATION_DURABLE_BROWSER_SESSIONS === 'true';
+
+async function browserSessions() {
+  const { db } = await require('../automationQueue').connectQueueDb();
+  return db.collection('automation_browser_sessions');
+}
+
+async function saveSession(entry = contexts.get(store.ROOT)) {
+  if (!entry?.userId) return;
+  if (entry.saving) return entry.saving;
+  entry.saving = (async () => {
+    const state = await entry.context.storageState({ indexedDB: true });
+    const digest = require('node:crypto').createHash('sha256').update(JSON.stringify(state)).digest('hex');
+    if (entry.digest === digest) return;
+    const sessions = await browserSessions();
+    await sessions.updateOne({ _id: entry.userId }, { $set: {
+      state: require('./secrets').encrypt(state), updatedAt: new Date(),
+    } }, { upsert: true });
+    entry.digest = digest;
+  })();
+  try { await entry.saving; }
+  finally { entry.saving = null; }
+}
+
+async function closeContext(entry) {
+  clearInterval(entry.checkpoint);
+  try { await saveSession(entry); }
+  finally { await entry.context.close(); }
+}
 // Modes: 'headless' (default), 'offscreen' (a real window parked off-screen, for portals that refuse headless browsers;
 // used only inside the quiet hours), 'window' (explicit dashboard sign-in).
 async function browser({ interactive = false, offscreen = false } = {}) {
   const root = store.ROOT;
   const mode = interactive ? 'window' : offscreen ? 'offscreen' : 'headless';
   const headless = mode === 'headless';
-  let entry = contexts.get(root);
-  if (entry && entry.mode !== mode) {
-    contexts.delete(root);
-    await entry.context.close();
-    entry = null;
-  }
-  if (entry) return entry.context;
   if (launchingContexts.has(root)) {
     await launchingContexts.get(root);
     return browser({ interactive, offscreen });
   }
+  const entry = contexts.get(root);
+  if (entry?.mode === mode) return entry.context;
   const launch = (async () => {
-    const context = await chromium.launchPersistentContext(path.join(root, 'browser'), {
+    if (entry) await closeContext(entry);
+    const launchOptions = {
       channel: process.env.AUTOMATION_BROWSER_CHANNEL || 'chrome', headless,
       args: mode === 'offscreen' ? ['--window-position=-2400,0'] : [],
+    };
+    const contextOptions = {
       viewport: { width: 1280, height: 900 }, acceptDownloads: false,
-    });
-    const opened = { context, headless, mode };
+    };
+    const userId = durableSessions ? store.currentUserId() : null;
+    let context, processBrowser;
+    if (durableSessions) {
+      if (!userId) throw new Error('An account is required for a hosted browser session.');
+      const saved = await (await browserSessions()).findOne({ _id: userId });
+      const storageState = saved ? require('./secrets').decrypt(saved.state) : undefined;
+      processBrowser = await chromium.launch(launchOptions);
+      try { context = await processBrowser.newContext({ ...contextOptions, storageState }); }
+      catch (error) { await processBrowser.close(); throw error; }
+    } else {
+      context = await chromium.launchPersistentContext(path.join(root, 'browser'), { ...launchOptions, ...contextOptions });
+    }
+    const opened = { context, headless, mode, userId };
     contexts.set(root, opened);
-    context.on('close', () => { if (contexts.get(root)?.context === context) contexts.delete(root); });
+    if (userId) {
+      opened.checkpoint = setInterval(() => saveSession(opened).catch(() => console.error('Could not checkpoint a browser session.')), 30_000);
+      opened.checkpoint.unref();
+    }
+    context.on('close', () => {
+      clearInterval(opened.checkpoint);
+      if (contexts.get(root) === opened) contexts.delete(root);
+      if (processBrowser) processBrowser.close().catch(() => {});
+    });
     return context;
   })();
   launchingContexts.set(root, launch);
@@ -402,6 +449,6 @@ async function apply(job, profile, saved, { dryRun = false, interactive = false,
 async function close() {
   const entries = [...contexts.values()];
   contexts.clear();
-  await Promise.allSettled(entries.map(entry => entry.context.close()));
+  await Promise.allSettled(entries.map(closeContext));
 }
-module.exports = { apply, open, interactivePage, interactiveScreenshot, interactiveAction, fields, fill, setChoice, optionMatch, confirmation, close, quietHours, screenshot, isBackground: () => contexts.get(store.ROOT)?.headless === true };
+module.exports = { apply, open, interactivePage, interactiveScreenshot, interactiveAction, fields, fill, setChoice, optionMatch, confirmation, close, saveSession, quietHours, screenshot, isBackground: () => contexts.get(store.ROOT)?.headless === true };

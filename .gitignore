@@ -2,6 +2,7 @@ node_modules/
 .env
 uploads/
 .vercel
+.vercel-automation/
 *.pdf
 config.json
 .automation/

@@ -9,6 +9,7 @@
     "dev": "nodemon src/index.js",
     "run-hunt": "node src/runner.js",
     "automation:worker": "node scripts/automation-worker.cjs",
+    "vercel:stage-automation": "node scripts/stage-vercel-automation.cjs",
     "automation:migrate-local": "node scripts/migrate-local-automation.cjs",
     "automation:check-db": "node scripts/prepare-multi-user-db.cjs --check",
     "automation:prepare-db": "node scripts/prepare-multi-user-db.cjs --apply",

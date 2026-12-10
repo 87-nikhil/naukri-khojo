@@ -3,4 +3,5 @@ uploads
 .env
 *.pdf
 .automation
+.vercel-automation
 *.docx

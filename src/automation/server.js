@@ -727,6 +727,7 @@ app.post('/api/platforms/:name/check', async (req, res, next) => {
     if (!lease) return res.status(409).json({ error: 'An automation run started first. Wait for it to finish before checking sign-in.' });
     reserved = true;
     const statuses = await require('./platforms').inspect(platform.name);
+    await browser.saveSession();
     res.json({ platform: statuses.find(item => item.name === platform.name) });
   } catch (error) { next(error); }
   finally {
@@ -805,8 +806,9 @@ function start({ listen = require.main === module } = {}) {
     : null;
   if (queueWorker) queueWorker.start({ types: ['job-hunt', 'browser-automation'], workerId: automationInstanceId }).catch(error => console.error('Automation queue worker stopped:', error.message));
   // The portal imports this Express app under /automation; standalone hosts can opt in to listening.
+  let server;
   if (listen) {
-    const server = app.listen(PORT, HOST, () => {
+    server = app.listen(PORT, HOST, () => {
       console.log(`Naukri Khojo automation service: http://${HOST}:${PORT}`);
       console.log('Schedule: 8:00 AM IST. Keep this worker service running.');
       console.log('Applications run silently in a headless browser. Interactive windows open only on your explicit dashboard action.');
@@ -855,6 +857,7 @@ function start({ listen = require.main === module } = {}) {
   async function stop() {
     if (queueWorker) await queueWorker.stop().catch(() => {});
     await browser.close().catch(() => {});
+    if (!server) process.exit(0);
     server.close(() => process.exit(0));
     setTimeout(() => process.exit(0), 3000).unref();
   }
