@@ -195,6 +195,16 @@ app.post('/api/browser/input', async (req, res, next) => {
     res.json(await browser.interactiveAction(req.body || {}));
   } catch (error) { next(error); }
 });
+function acceptPortalSession(res, claims, profileSynced) {
+  if (usedSsoNonces.has(claims.nonce)) return res.status(401).json({ error: 'This sign-in link has already been used. Open automation from the main portal again.' });
+  usedSsoNonces.set(claims.nonce, claims.exp * 1000);
+  const sessionToken = crypto.randomBytes(32).toString('base64url');
+  const account = { userId: claims.sub, email: claims.profile.accountEmail || claims.profile.email, name: claims.profile.name || '' };
+  portalSessions.set(sessionToken, { account, expiresAt: Date.now() + 12 * 60 * 60 * 1000, lastSeenAt: Date.now() });
+  res.setHeader('Set-Cookie', `automation_session=${sessionToken}; HttpOnly; SameSite=Strict; Path=/; Max-Age=43200${automationPublicHost ? '; Secure' : ''}`);
+  return res.json({ ok: true, sessionToken, expiresIn: 43200, account, profileSynced });
+}
+
 app.post('/api/session/accept', async (req, res) => {
   let signInLeaseKey = null;
   let signInUserId = null;
@@ -214,6 +224,8 @@ app.post('/api/session/accept', async (req, res) => {
       signInLeaseKey = crypto.randomUUID();
       if (!await reserveInteractiveBrowser(claims.sub, signInLeaseKey)) {
         signInLeaseKey = null;
+        const owner = store.runAsUser(claims.sub, () => store.read('portal-owner', null));
+        if (String(owner?.userId || '') === claims.sub) return acceptPortalSession(res, claims, false);
         return res.status(409).json({ error: 'Automation or another browser session is active for this account. Sign in again when it finishes.' });
       }
     }
@@ -267,16 +279,11 @@ app.post('/api/session/accept', async (req, res) => {
       if (process.env.AUTOMATION_QUEUE_ENABLED === 'true') await userData.saveAutomationState(claims.sub, store.state());
     }
     await userData.saveProfile(claims.sub, synced);
-    usedSsoNonces.set(claims.nonce, claims.exp * 1000);
-    const sessionToken = crypto.randomBytes(32).toString('base64url');
-    const account = { userId: claims.sub, email: incoming.accountEmail || incoming.email, name: incoming.name || '' };
-    portalSessions.set(sessionToken, { account, expiresAt: Date.now() + 12 * 60 * 60 * 1000, lastSeenAt: Date.now() });
     if (signInLeaseKey) {
       await releaseInteractiveBrowser(claims.sub, signInLeaseKey);
       signInLeaseKey = null;
     }
-    res.setHeader('Set-Cookie', `automation_session=${sessionToken}; HttpOnly; SameSite=Strict; Path=/; Max-Age=43200${automationPublicHost ? '; Secure' : ''}`);
-    res.json({ ok: true, sessionToken, expiresIn: 43200, account, profileSynced: true });
+    return acceptPortalSession(res, claims, true);
     });
   } catch (error) {
     if (error.name === 'TokenExpiredError') return res.status(401).json({ error: 'The sign-in link expired. Open automation from the signed-in main portal again.' });
