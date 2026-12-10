@@ -8,3 +8,6 @@ config.json
 .automation/
 *.docx
 .DS_Store
+
+.vercel
+.env*

@@ -50,7 +50,7 @@ For local mode, start the worker with `npm run automation`. For hosted mode, dep
 
 ### Deploy as two Vercel projects
 
-Keep the portal project linked to the root of this repository. Set up a second Vercel project named `naukri-khojo-automation` for CLI deployments. Its public HTTP container forwards dashboard requests through encrypted MongoDB records to one Playwright daemon. Both projects use separate HTTPS origins.
+Keep the portal project linked to the root of this repository. Set up a second Vercel project named `naukri-khojo-automation` for CLI deployments and leave its Git integration disconnected. A push-triggered build from the repository root otherwise deploys the main portal to the automation domain. The automation project's HTTP container forwards requests through encrypted MongoDB records to one Playwright daemon.
 
 1. From a trusted terminal with your Atlas connection configured, run `npm run automation:check-db`. If it reports missing queue indexes, follow the output and run `npm run automation:prepare-db` during a maintenance window. Use the same Atlas replica-set database on both projects.
 2. Stage and link the second project. Select the Vercel team that owns the portal when prompted. If the CLI asks you to sign in, use `npx vercel@latest login`.
