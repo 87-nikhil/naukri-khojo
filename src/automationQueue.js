@@ -18,6 +18,7 @@ async function connectQueueDb() {
   if (!process.env.MONGODB_URI) throw new Error('MONGODB_URI is required when the durable automation queue is enabled.');
   if (!dbConnectPromise) {
     dbConnectPromise = mongoose.connect(process.env.MONGODB_URI, getMongoOptions())
+      .then(() => mongoose.connection)
       .finally(() => { dbConnectPromise = null; });
   }
   return dbConnectPromise;

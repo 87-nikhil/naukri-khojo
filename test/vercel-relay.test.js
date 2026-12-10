@@ -3,6 +3,22 @@ const { once } = require('node:events');
 const { test } = require('node:test');
 const express = require('express');
 
+test('a cold queue database connection returns the Mongoose connection', async () => {
+  const mongoose = require('mongoose');
+  const { connectQueueDb } = require('../src/automationQueue');
+  const originalConnect = mongoose.connect;
+  const originalUri = process.env.MONGODB_URI;
+  process.env.MONGODB_URI = 'mongodb://unused.example';
+  mongoose.connect = async () => mongoose;
+  try {
+    assert.equal(await connectQueueDb(), mongoose.connection);
+  } finally {
+    mongoose.connect = originalConnect;
+    if (originalUri === undefined) delete process.env.MONGODB_URI;
+    else process.env.MONGODB_URI = originalUri;
+  }
+});
+
 test('Vercel relay carries an authenticated POST and its response through encrypted records', async () => {
   process.env.MONGODB_URI = 'mongodb://unused.example';
   process.env.AUTOMATION_CREDENTIAL_KEY = 'a-test-credential-key-32-bytes-long';

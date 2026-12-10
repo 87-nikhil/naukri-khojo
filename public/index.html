@@ -1395,7 +1395,8 @@ async function openAutomationPortal(event) {
     const response = await fetch('/api/automation/sso-ticket', { method: 'POST' });
     const data = await response.json();
     if (!response.ok || !data.success) throw new Error(data.error || 'Could not sign in to automation.');
-    const automationUrl = new URL(data.automationUrl || 'http://localhost:4129');
+    if (!data.automationUrl) throw new Error('The portal did not provide an automation URL.');
+    const automationUrl = new URL(data.automationUrl);
     automationOrigin = automationUrl.origin;
     automationUrl.hash = 'sso=' + encodeURIComponent(data.ticket);
     automationWindow.location.replace(automationUrl.href);
